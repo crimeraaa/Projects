@@ -29,6 +29,12 @@ pub(crate) enum Error {
     ArenaOutOfMemory,
 }
 
+impl<'s> FatError<'s> {
+    fn new(error: Error, lexeme: Lexeme<'s>) -> Self {
+        Self {error, lexeme}
+    }
+}
+
 impl Error {
     pub(crate) fn as_str<'a>(&self, f: &'a mut FStr<'a>) -> &'a str {
         match self {
@@ -217,17 +223,14 @@ impl<'s, 'a> Parser<'s, 'a> {
                 expr
             }
 
-            _ => return Err(FatError { error: Error::ExpectedExpr, lexeme }),
+            _ => return Err(FatError::new(Error::ExpectedExpr, lexeme)),
         };
         Ok(expr)
     }
 
     fn alloc_expr(&mut self, expr: Expr<'s, 'a>, lexeme: Lexeme<'s>) -> Result<'s, Ast<'s, 'a>> {
         let expr = FatExpr::new(expr, lexeme, &mut self.arena)
-            .map_err(|_| FatError {
-                error: Error::ArenaOutOfMemory,
-                lexeme,
-            })?;
+            .map_err(|_| FatError::new(Error::ArenaOutOfMemory, lexeme))?;
         Ok(expr)
     }
 
@@ -240,17 +243,19 @@ impl<'s, 'a> Parser<'s, 'a> {
                 lexeme.view = self.t.token.as_str();
             }
 
-            Err(FatError {error:  Error::ExpectedToken(expected), lexeme})
+            Err(FatError::new(Error::ExpectedToken(expected), lexeme))
         }
     }
 
     fn next_token(&mut self) -> Result<'s, ()> {
-        self.t = self.lexer
-            .scan_token()
-            .map_err(|e| FatError {
-                error:  Error::Lex(e.error),
-                lexeme: e.lexeme
-            })?;
+        self.t = self.lexer.scan_token()?;
         Ok(())
     }
 } // impl Parser
+
+
+impl<'s> From<lex::FatError<'s>> for FatError<'s> {
+    fn from(e: lex::FatError<'s>) -> Self {
+        Self::new(Error::Lex(e.error), e.lexeme)
+    }
+}

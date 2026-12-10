@@ -1,5 +1,6 @@
 use crate::{
-    lex::{FatToken, Lexeme},
+    code::Op,
+    lex::{Lexeme},
     mem::{self, Arena},
 };
 
@@ -37,7 +38,8 @@ pub(crate) enum Expr<'src, 'buf>
 #[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum Unary {
-    Neg, Not,
+    Neg = Op::Neg as u8,
+    Not = Op::Not as u8,
 }
 
 #[repr(u8)]

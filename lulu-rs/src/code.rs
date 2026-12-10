@@ -59,7 +59,7 @@ macro_rules! enum_str {
         }
 
         impl $name {
-            pub fn to_str(&self) -> &'static str {
+            pub fn as_str(&self) -> &'static str {
                 match self {
                     $($name::$variant => stringify!($variant)),+
                 }
@@ -78,9 +78,13 @@ enum_str! {
         LoadReal,  // R(A) := sBx as f64
         LoadK,     // R(A) := K(Bx)
 
+        // R(A) := op R(B)
+        Neg, Not,
+
         // R(A) := R(B) op R(C)
-        Neg,  Add,  Sub,  Mul,  Div,  Mod,
+        Add,  Sub,  Mul,  Div,  Mod,
         FNeg, FAdd, FSub, FMul, FDiv, FMod,
+
         Eq,   Lt,   Leq,
         FEq,  FLt,  FLeq,
 
@@ -91,7 +95,7 @@ enum_str! {
 
 impl Display for Op {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.to_str())
+        write!(f, "{}", self.as_str())
     }
 }
 
@@ -247,7 +251,7 @@ impl Chunk {
 
         let op = pc.Op();
         // After ':' is: fill align width
-        print!("{: <8} {: >3} ", op.to_str(), pc.A());
+        print!("{: <8} {: >3} ", op.as_str(), pc.A());
         match op {
             Op::LoadInt | Op::LoadReal => println!("{: >7}", pc.sBx()),
             Op::LoadK => println!("{: >7}", pc.Bx()),

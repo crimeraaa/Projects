@@ -1,7 +1,10 @@
 use std::fmt::Write;
 
 use crate::{
-    FStr, expr::{Expr, FatExpr}, lex::{self, FatToken, Lexeme, Lexer, Position, Token}, mem::Arena, 
+    FStr,
+    expr::{Expr, FatExpr},
+    lex::{self, FatToken, Lexeme, Lexer, Position, Token},
+    mem::Arena, 
 };
 
 type Ast<'src, 'buf> = &'buf mut FatExpr<'src, 'buf>;
