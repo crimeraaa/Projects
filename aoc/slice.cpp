@@ -5,6 +5,8 @@
 
 template<class T>
 struct Slice {
+    using Self = Slice<T>;
+
     T *   data;
     usize len;
 
@@ -23,27 +25,39 @@ struct Slice {
     end()
     { return this->data + this->len; }
 
+private:
+    Self *
+    unconst() const noexcept
+    { return cast(Self *)this; }
+
+public:
+
     T const &
-    operator[](usize i) const noexcept
-    {
-        assertf(i < this->len, "Out of bounds index %zu / %zu", i, this->len);
-        return this->data[i];
-    }
+    operator[](usize i) const
+    { return this->unconst()->operator[](i); }
 
     T const *
     begin() const noexcept
-    { return this->data; }
+    { return this->unconst()->begin(); }
 
     T const *
     end() const noexcept
-    { return this->data + this->len; }
+    { return this->unconst()->end(); }
 
     Slice<T>
     slice(usize start, usize stop)
     {
-        assertf(start <= stop, "Out of bounds range with start=%zu and stop=%zu", start, stop);
+        assertf(start <= stop, "Out of bounds range [%zu, %zu)", start, stop);
         return {this->data + start, stop - start};
     }
+
+    Slice<T const>
+    as_const() const noexcept
+    { return {cast(T const *)this->data, this->len}; }
+
+    Slice<T const>
+    slice(usize start, usize stop) const
+    { return this->unconst()->slice(start, stop).as_const(); }
 
     // Re-read the slice as its raw bytes.
     // This is always safe because all typed arrays can be read
@@ -54,11 +68,7 @@ struct Slice {
 
     Slice<u8 const>
     as_bytes() const noexcept
-    { return {cast(u8 const *)this->data, sizeof(T) * this->len}; }
-
-    Slice<T const>
-    as_const() const noexcept
-    { return {cast(T const *)this->data, this->len}; }
+    { return this->unconst()->as_bytes().as_const(); }
 
     // Reinterpret the given slice as being of type U instead,
     // with an appropriate length considering the type sizes.

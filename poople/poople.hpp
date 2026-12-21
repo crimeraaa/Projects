@@ -37,14 +37,7 @@ static constexpr usize WORD_LEN = 4;
 // Number of possible characters per slot.
 static constexpr usize ALPHABET_LEN = 26;
 
-// FNV-1A hash parameters.
-static constexpr u32
-HASH_OFFSET = 0x811c9dc5,
-HASH_PRIME  = 0x01000193;
-
 struct Word {
-    // Zero indicates an empty string or a null dictionary word.
-    u32  hash{};
     char data[WORD_LEN]{};
 
     constexpr Word() = default;
@@ -52,10 +45,7 @@ struct Word {
     Word(char const *s, usize n)
     {
         ASSERTF(n == WORD_LEN, "Unsupported string length %zu", n);
-
-        this->hash = HASH_PRIME;
         for (usize i = 0; i < WORD_LEN; i++) {
-            this->hash    = (this->hash ^ cast(u32)s[i]) * HASH_PRIME;
             this->data[i] = s[i];
         }
     }
@@ -75,13 +65,8 @@ struct Word {
     }
 
     constexpr bool
-    operator==(Word const &b) const noexcept
+    operator==(Word &b) const noexcept
     {
-        // Fast out.
-        if (this->hash != b.hash) {
-            return false;
-        }
-
         // Hash matches, verify byte-wise equality.
         for (usize i = 0; i < WORD_LEN; i++) {
             if (this->data[i] != b[i]) {
@@ -92,27 +77,8 @@ struct Word {
     }
 
     constexpr bool
-    operator!=(Word const &other) const noexcept
+    operator!=(Word other) const noexcept
     { return !(*this == other); }
-};
+}; // struct Word
 
-struct Guess {
-    // Each letter in the word maps to all the next possible letters in a slot
-    // that still form a word within our dictionary.
-    //
-    // The resulting mapped value is an unchanging pointer into the parent dictionary.
-    Guess *next[WORD_LEN][ALPHABET_LEN]{};
-
-    Guess *&
-    at(usize word_i, usize letter_i)
-    {
-        ASSERTF(word_i < WORD_LEN, "Out of bounds slot %zu / %zu", word_i, WORD_LEN);
-
-        // Assumes ASCII.
-        ASSERTF(letter_i < ALPHABET_LEN,
-            "Out of bounds letter %zu / %zu",
-            letter_i, ALPHABET_LEN);
-        return this->next[word_i][letter_i];
-    }
-};
 

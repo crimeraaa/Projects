@@ -4,7 +4,7 @@ static void
 solve_part1(String program)
 {
     // Repeats indefinitely.
-    static String const waypoints = "roygbv"_s;
+    static String const WAYPOINTS = "roygbv"_s;
 
     usize steps  = 0;
     usize cursor = 0;
@@ -17,9 +17,9 @@ solve_part1(String program)
         // until we find our desired target. Note that we always check
         // the *next* waypoint, not the current one.
         for (;;) {
-            cursor = (cursor + 1) % waypoints.len;
+            cursor = (cursor + 1) % WAYPOINTS.len;
             steps += 1;
-            if (waypoints[cursor] == instruction) {
+            if (WAYPOINTS[cursor] == instruction) {
                 break;
             }
         }
