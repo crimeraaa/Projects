@@ -37,95 +37,117 @@ public:
     constexpr void
     set_meta(int meta)
     { this->byte = (i8)meta; }
-};
+}; // struct Ctrl
+
+#if defined(_M_X64)     || defined(_M_AMD64) || \
+    defined(__amd64__)  || defined(__amd64)  || \
+    defined(__x86_64__) || defined(__x86_64)
+
+#include <immintrin.h> // __m128i, tzcnt_u32
+
+static u32
+trailing_zeroes(u32 n)
+{ return _tzcnt_u32(n); }
+
+#else // Fallback is correct but may not be optimized by the compiler.
+
+// See: https://www.felixcloutier.com/x86/tzcnt
+static constexpr u32
+trailing_zeroes(u32 n)
+{
+    u32 count = 0;
+    while ((n & 1) == 0) {
+        n >>= 1;
+        count += 1;
+    }
+    return count;
+}
+
+#endif // x86-64 check
 
 struct BitMask {
     u32 bits;
-    int bit_index;
+    u32 index;
 
 public:
     static constexpr BitMask
-    make(u32 bitmask) noexcept
-    { return BitMask{bitmask, 0}; }
-
-    // Determine if we have a non-zero LSB and there
-    // are non-zero bits remaining.
-    constexpr bool
-    need_next_bit() const noexcept
-    { return (this->bits & 1) == 0 && this->bits > 0; }
-
-// ranged for iteration
-public:
-    BitMask
-    begin() const noexcept
+    make(u32 bits)
     {
-        BitMask tmp = *this;
-        // Find the first non-zero LSB.
-        if (tmp.need_next_bit()) {
+        BitMask tmp{bits, 0};
+        if ((tmp.bits & 1) == 0 && tmp.bits > 0) {
             ++tmp;
         }
         return tmp;
     }
 
+// ranged for iteration
+public:
     constexpr BitMask
-    end() const noexcept
-    { return BitMask::make(0); }
+    begin() const noexcept
+    { return *this; }
 
-    constexpr explicit
-    operator bool() const noexcept
-    { return this->bits != 0; }
+    constexpr BitMask
+    end()   const noexcept
+    { return BitMask::make(0); }
 
     constexpr bool
     operator!=(BitMask other) const noexcept
     { return this->bits != other.bits; }
 
-    usize
-    operator*() const noexcept
-    { return static_cast<usize>(this->bit_index); }
+    constexpr usize
+    operator*()               const noexcept
+    { return static_cast<usize>(this->index); }
 
     void
     operator++()
     {
         do {
-            this->bits     >>= 1;
-            this->bit_index += 1;
-        } while (this->need_next_bit());
+            this->bits >>= 1;
+            this->index += 1;
+        } while ((this->bits & 1) == 0 && this->bits > 0);
     }
-};
 
-#include <immintrin.h> // __m128i
+    constexpr explicit
+    operator bool()           const noexcept
+    { return this->bits != 0; }
+}; // struct BitMask
+
+// https://stackoverflow.com/questions/18563978/detect-the-availability-of-sse-sse2-instruction-set-in-visual-studio
+#if defined(__SSE2__) || defined(_M_AMD64) || defined(_M_X64)
 
 // Taken from:
 //  https://abseil.io/about/design/swisstables#metadata-information
 struct GroupSSE2 {
-    // 128-bit packed integer vector.
-    using m128 = __m128i;
-
     static constexpr usize
-    CTRLS_PER_GROUP = sizeof(m128) / sizeof(Ctrl);
+    CTRLS_PER_GROUP = sizeof(__m128i) / sizeof(Ctrl);
 
-    m128 vec;
+    __m128i vec;
 
 public:
-    explicit
-    GroupSSE2(Ctrl const *pos);
+    static GroupSSE2
+    make(Ctrl const *pos);
 
     BitMask
-    match(i8 mask) const noexcept;
+    match(i8 mask)           const noexcept;
 
     BitMask
-    match_full()   const noexcept;
+    match_full()             const noexcept;
 
     BitMask
-    match_empty()  const noexcept;
-};
+    match_empty()            const noexcept;
 
-GroupSSE2::GroupSSE2(Ctrl const *pos)
+    BitMask
+    match_empty_or_deleted() const noexcept;
+}; // struct GroupSSE2
+
+GroupSSE2
+GroupSSE2::make(Ctrl const *pos)
+{
     // `loadu_si128` is an unaligned load of the 128-bit memory location
     // pointed to by `pos`. Since we are assuming x86-64, this type punning
-    // is valid.
-    : vec{_mm_loadu_si128(reinterpret_cast<m128 const *>(pos))}
-{}
+    // is valid and the hardware will handle the lack of alignment anyway.
+    return GroupSSE2{_mm_loadu_si128(reinterpret_cast<__m128i const *>(pos))};
+}
 
 // Returns a bit mask containing the indexes within the group that have
 // controls bytes which exactly match the given byte.
@@ -135,12 +157,12 @@ GroupSSE2::match(i8 byte) const noexcept
     // Initialize a 128-bit vector of 16 x 8-bit values. We will use this to
     // repeat the given byte 16 times so that we can compare this many bytes
     // in the vector all at once.
-    m128 match_mask = _mm_set1_epi8(byte);
+    __m128i match_mask = _mm_set1_epi8(byte);
 
     // Compare the bits of the matcher and the control bytes vector.
     // The result is stored in a 128-bit mask where the bits line up.
     // 0xff indicates a byte matched a corresponding one, else 0x00.
-    m128 eq_mask    = _mm_cmpeq_epi8(match_mask, this->vec);
+    __m128i eq_mask    = _mm_cmpeq_epi8(match_mask, this->vec);
 
     // Retrieve only the high bits of each 8-bit value. We expect to receive a
     // 16-bit mask. This tells us *which* of the 16 bytes contained the mask.
@@ -156,19 +178,32 @@ GroupSSE2::match_empty() const noexcept
 BitMask
 GroupSSE2::match_full() const noexcept
 {
-    m128 empty_mask  = _mm_set1_epi8(Ctrl::Empty);
-
-    // Bit mask of all values that have their sign bit toggled. Unlike the
-    // match function, we don't want to compare for strict equality.
-    m128 and_mask = _mm_and_si128(empty_mask, this->vec);
-
     // 16-bit mask of the 8-bit bytes from above that have the sign
     // bit toggled.
-    int res_mask = _mm_movemask_epi8(and_mask);
+    u32 res_mask = static_cast<u32>(_mm_movemask_epi8(this->vec));
 
     // Flip the bits to get the bit indexes where the sign bit
     // isn't toggled. Note that we only want the lower 16 bits.
-    return BitMask::make(~static_cast<u32>(res_mask) & 0x0000ffff);
+    return BitMask::make(res_mask ^ 0x0000ffff);
+}
+
+BitMask
+GroupSSE2::match_empty_or_deleted() const noexcept
+{
+    __m128i in_mask  = _mm_set1_epi8(Ctrl::Sentinel);
+
+    // We can quickly determine empty/deleted slots if their flag is less than
+    // the sentinel.
+    //
+    // 0xff (true) will be returned for each signed byte in the range
+    // [0b10000000, 0b11111110].
+    __m128i cmp_mask = _mm_cmpgt_epi8(in_mask, this->vec);
+    int     res_mask = _mm_movemask_epi8(cmp_mask);
+    return BitMask::make(static_cast<u32>(res_mask));
 }
 
 using Group = GroupSSE2;
+
+#else
+#error Don't have SSE2.
+#endif // __SSE2__

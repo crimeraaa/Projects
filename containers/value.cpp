@@ -13,13 +13,13 @@ struct Value {
         Number,
         String,
         Table,
-    };
+    }; // class Kind
 
     union As {
         Object *object;
         f64     number;
         bool    boolean;
-    };
+    }; // union As
 
 // Data members
 public:
@@ -64,7 +64,7 @@ public:
 public:
     constexpr uhash
     hash() const noexcept;
-};
+}; // struct Value
 
 static constexpr Value
 nil{Value::Kind::Nil, {nullptr}};

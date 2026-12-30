@@ -9,17 +9,21 @@ static char const *
 tostring(Value v)
 {
     using  K = Value::Kind;
-    static usize buf_i = 0;
-    static char  buf[2][64];
 
-    char *p = buf[buf_i++ % 2];
+    // Rotate buffers so we can call this multiple times in one go.
+    static constexpr usize N = 8;
+    static u32  counter = 0;
+    static char bufs[N][64];
+
+    char *p = bufs[counter];
+    counter = (counter + 1) & (N - 1);
 
     using std::sprintf;
     switch (v.kind) {
     case K::Nil:     sprintf(p, "nil"); break;
-    case K::Boolean: sprintf(p, "%s",    v.boolean() ? "true" : "false"); break;
+    case K::Boolean: sprintf(p, "%s", v.boolean() ? "true" : "false"); break;
     case K::Number:  sprintf(p, "%.14g", v.number()); break;
-    case K::String:
+    case K::String:  return v.ostring()->bytes();
     case K::Table:   sprintf(p, "object: %p", (void *)v.object()); break;
     }
     return p;
@@ -45,7 +49,7 @@ main(void)
     printf("begin\n");
     int sum = 0;
     for (auto p : t) {
-        printf("%s = %s\n", tostring(p.key), tostring(p.value));
+        printf("[%s] = %s\n", tostring(p.key), tostring(p.value));
         sum += (int)p.key.as.number;
     }
     printf("end\nsum=%i, expected=%i)\n", sum, (n * (n + 1)) / 2);
@@ -54,8 +58,11 @@ main(void)
     for (int i = 1; i <= n; i++) {
         auto  k = Value::number(f64(i));
         Value v;
-        bool  ok = t.get(k, &v);
-        printf("[%s] = %s (ok=%i)\n", tostring(k), tostring(v), ok);
+        if (!t.get(k, &v)) {
+            printf("failed: [%s] = %s\n", tostring(k), tostring(v));
+            break;
+        }
+        printf("[%s] = %s\n", tostring(k), tostring(v));
     }
 
     printf("-----------------\n");

@@ -1,7 +1,7 @@
 #pragma once
 #include "config.hpp" // {i8, u32, u64, usize}
 
-#define FNV1A_BITS  64
+#define FNV1A_BITS 32
 
 #if FNV1A_BITS == 32
 
@@ -22,11 +22,11 @@ FNV_PRIME  = 0x00000100000001b3;
 
 #else
 #error Unknown FNV1A_BITS.
-#endif
+#endif // FNV1A_BITS
 
 // FNV-1a hash.
 static constexpr uhash
-fnv1a_hash_bytes(char const *bytes, usize bytes_len)
+fnv1a_hash_bytes(u8 const *bytes, usize bytes_len)
 {
     uhash h = FNV_OFFSET;
     for (usize i = 0; i < bytes_len; i++) {
@@ -41,7 +41,7 @@ static constexpr uhash
 fnv1_hash(T const &data)
 {
     // Type-punning that is valid for both C and C++.
-    char buf[sizeof(T)];
+    u8 buf[sizeof(T)];
     std::memcpy(buf, &data, sizeof(buf));
     return fnv1a_hash_bytes(buf, sizeof(buf));
 }
@@ -55,5 +55,5 @@ public:
     static constexpr Hash
     make(uhash hash)
     { return{hash >> 7, static_cast<i8>(hash & 0x7f)}; }
-};
+}; // struct Hash
 
