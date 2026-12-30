@@ -1,0 +1,67 @@
+#define _CRT_SECURE_NO_WARNINGS
+#include <cstdio>  // std::{sprintf, printf}
+#include <cstdlib> // std::rand()
+
+#include "value.cpp"     // {Value, Value::Kind}
+#include "lua_table.cpp" // Table
+
+static char const *
+tostring(Value v)
+{
+    using  K = Value::Kind;
+    static usize buf_i = 0;
+    static char  buf[2][64];
+
+    char *p = buf[buf_i++ % 2];
+
+    using std::sprintf;
+    switch (v.kind) {
+    case K::Nil:     sprintf(p, "nil"); break;
+    case K::Boolean: sprintf(p, "%s",    v.boolean() ? "true" : "false"); break;
+    case K::Number:  sprintf(p, "%.14g", v.number()); break;
+    case K::String:
+    case K::Table:   sprintf(p, "object: %p", (void *)v.object()); break;
+    }
+    return p;
+}
+
+extern int
+main(void)
+{
+    Table t{};
+    t.next     = nullptr;
+    t.kind     = Value::Kind::Table;
+    t.flags    = 0;
+    t.log2_cap = 0;
+    t.entries  = nullptr;
+
+    int n = 100;
+    for (int i = 1; i <= n; i++) {
+        auto k = Value::number(f64(i));
+        auto v = Value::number(f64(std::rand()));
+        t.insert(k, v);
+    }
+
+    printf("begin\n");
+    int sum = 0;
+    for (auto p : t) {
+        printf("%s = %s\n", tostring(p.key), tostring(p.value));
+        sum += (int)p.key.as.number;
+    }
+    printf("end\nsum=%i, expected=%i)\n", sum, (n * (n + 1)) / 2);
+
+    printf("--------------------\n");
+    for (int i = 1; i <= n; i++) {
+        auto  k = Value::number(f64(i));
+        Value v;
+        bool  ok = t.get(k, &v);
+        printf("[%s] = %s (ok=%i)\n", tostring(k), tostring(v), ok);
+    }
+
+    printf("-----------------\n");
+    auto  k = Value::number(69420);
+    Value v;
+    bool  ok = t.get(k, &v);
+    printf("t[%s] = %s (ok=%i)\n", tostring(k), tostring(v), ok);
+    return 0;
+}
