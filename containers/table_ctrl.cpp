@@ -3,7 +3,8 @@
 
 // Since we're using x86 instructions, we are also assuming 2's complement.
 // The MSB (pictured in big-endian) is the sign bit. If it's toggled, then
-// it means that the slot is not a valid key. These are the following states:
+// it means that the slot is not a valid key. These are the following states,
+// showing their most significant to least significant bits:
 //
 // empty    : 1 0 0 0 0 0 0 0
 // deleted  : 1 1 1 1 1 1 1 0
@@ -11,120 +12,142 @@
 // sentinel : 1 1 1 1 1 1 1 1
 //
 struct Ctrl {
-    enum : i8 {
-        Empty    = (i8)-128, // 0b10000000 (also a mask for non-full entries)
-        Deleted  = (i8)  -2, // 0b11111110
-        Sentinel = (i8)  -1, // 0b11111111
-        Full     = (i8) 127, // 0b01111111 (use this as a mask)
+    i8 ctrl;
+
+public:
+    enum Flag : i8 {
+        Empty    = -128, // 0b10000000 (also a mask for non-full entries)
+        Deleted  =   -2, // 0b11111110
+        Sentinel =   -1, // 0b11111111
+        Full     =  127, // 0b01111111 (use this as a mask)
     };
 
-public:
-    i8 byte;
-
-public:
     constexpr bool
-    is_sentinel() const noexcept
-    { return this->byte == Sentinel; }
+    is_sentinel()          const noexcept
+    { return this->ctrl == Sentinel; }
 
     constexpr bool
     is_empty_or_deleted() const noexcept
-    { return this->byte < Sentinel; }
+    { return this->ctrl < Sentinel; }
 
     constexpr bool
-    is_full() const noexcept
-    { return (this->byte & Full) != 0; }
+    is_full()             const noexcept
+    { return (this->ctrl & Full) != 0; }
 
     constexpr void
-    set_meta(int meta)
-    { this->byte = (i8)meta; }
+    set_hash(i8 hash)
+    {
+        LULU_ASSERTF(hash >= 0, "Invalid hash(%x)", hash);
+        this->ctrl = hash;
+    }
+
+    constexpr void
+    set_meta(Flag flag)
+    {
+        LULU_ASSERTF(flag < 0, "Invalid flag(%x)", flag);
+        this->ctrl = flag;
+    }
 }; // struct Ctrl
 
-#if defined(_M_X64)     || defined(_M_AMD64) || \
-    defined(__amd64__)  || defined(__amd64)  || \
-    defined(__x86_64__) || defined(__x86_64)
+// Define the function which gets the bit index of the least significant 1-bit.
+#if defined(__GNUC__) || defined(__clang__)
 
-#include <immintrin.h> // __m128i, tzcnt_u32
-
-static u32
-trailing_zeroes(u32 n)
-{ return _tzcnt_u32(n); }
-
-#else // Fallback is correct but may not be optimized by the compiler.
-
-// See: https://www.felixcloutier.com/x86/tzcnt
-static constexpr u32
-trailing_zeroes(u32 n)
+static inline u32
+find_least_sig1(u32 n)
 {
-    u32 count = 0;
-    while ((n & 1) == 0) {
-        n >>= 1;
-        count += 1;
-    }
-    return count;
+    LULU_ASSUME(n != 0);
+    return __builtin_ctz(n);
 }
 
-#endif // x86-64 check
+#elif defined(_MSC_VER)
 
+#include <intrin.h> // _BitScanReverse
+
+static inline u32
+find_least_sig1(u32 n)
+{
+    LULU_ASSUME(n != 0);
+    unsigned long i;
+    _BitScanReverse(&i, static_cast<unsigned long>(n));
+    return static_cast<u32>(i);
+}
+
+#else
+
+// This is correct and always works, but is much slower than any builtin
+// or intrinsic.
+static constexpr u32
+find_least_sig1(u32 n)
+{
+    u32 i = 0;
+    LULU_ASSUME(n != 0);
+    // Minor optimization: skip the initial zero check.
+    do {
+        n >>= 1;
+        i  += 1;
+    } while ((n & 1) == 0);
+    return i;
+}
+
+#endif
+
+// A bit set that lets you iterate over bit indexes of 1-bits.
 struct BitMask {
     u32 bits;
-    u32 index;
 
 public:
-    static constexpr BitMask
-    make(u32 bits)
+    static BitMask
+    make(u32 mask)
     {
-        BitMask tmp{bits, 0};
-        if ((tmp.bits & 1) == 0 && tmp.bits > 0) {
-            ++tmp;
-        }
-        return tmp;
+        LULU_ASSERTF(mask <= 0xffff, "Bit mask %x too large", mask);
+        return BitMask{mask};
     }
+
+    constexpr bool
+    is_empty() const noexcept
+    { return this->bits == 0; }
 
 // ranged for iteration
 public:
     constexpr BitMask
-    begin() const noexcept
+    begin()                   const noexcept
     { return *this; }
 
-    constexpr BitMask
-    end()   const noexcept
+    BitMask
+    end()                     const noexcept
     { return BitMask::make(0); }
 
     constexpr bool
     operator!=(BitMask other) const noexcept
     { return this->bits != other.bits; }
 
-    constexpr usize
+    usize
     operator*()               const noexcept
-    { return static_cast<usize>(this->index); }
+    {
+        LULU_ASSERTF(this->bits != 0, "No more 1-bits to scan for");
+        return static_cast<usize>(find_least_sig1(this->bits));
+    }
 
     void
     operator++()
     {
-        do {
-            this->bits >>= 1;
-            this->index += 1;
-        } while ((this->bits & 1) == 0 && this->bits > 0);
+        LULU_ASSERTLN(this->bits != 0, "No more 1-bits to unset");
+        this->bits &= ~(u32(1) << find_least_sig1(this->bits));
     }
-
-    constexpr explicit
-    operator bool()           const noexcept
-    { return this->bits != 0; }
 }; // struct BitMask
 
-// https://stackoverflow.com/questions/18563978/detect-the-availability-of-sse-sse2-instruction-set-in-visual-studio
-#if defined(__SSE2__) || defined(_M_AMD64) || defined(_M_X64)
+#if LULU_ARCH == LULU_ARCH_X86_64 && LULU_ARCH_X86_64_HAVE_SSE2
 
 // Taken from:
 //  https://abseil.io/about/design/swisstables#metadata-information
-struct GroupSSE2 {
+struct Group {
+    __m128i ctrls;
+
+public:
     static constexpr usize
     CTRLS_PER_GROUP = sizeof(__m128i) / sizeof(Ctrl);
 
-    __m128i vec;
-
-public:
-    static GroupSSE2
+    static Group
     make(Ctrl const *pos);
 
     BitMask
@@ -140,19 +163,19 @@ public:
     match_empty_or_deleted() const noexcept;
 }; // struct GroupSSE2
 
-GroupSSE2
-GroupSSE2::make(Ctrl const *pos)
+Group
+Group::make(Ctrl const *pos)
 {
     // `loadu_si128` is an unaligned load of the 128-bit memory location
     // pointed to by `pos`. Since we are assuming x86-64, this type punning
     // is valid and the hardware will handle the lack of alignment anyway.
-    return GroupSSE2{_mm_loadu_si128(reinterpret_cast<__m128i const *>(pos))};
+    return Group{_mm_loadu_si128(reinterpret_cast<__m128i const *>(pos))};
 }
 
 // Returns a bit mask containing the indexes within the group that have
 // controls bytes which exactly match the given byte.
 BitMask
-GroupSSE2::match(i8 byte) const noexcept
+Group::match(i8 byte) const noexcept
 {
     // Initialize a 128-bit vector of 16 x 8-bit values. We will use this to
     // repeat the given byte 16 times so that we can compare this many bytes
@@ -162,33 +185,34 @@ GroupSSE2::match(i8 byte) const noexcept
     // Compare the bits of the matcher and the control bytes vector.
     // The result is stored in a 128-bit mask where the bits line up.
     // 0xff indicates a byte matched a corresponding one, else 0x00.
-    __m128i eq_mask    = _mm_cmpeq_epi8(match_mask, this->vec);
+    __m128i eq_mask    = _mm_cmpeq_epi8(match_mask, this->ctrls);
 
     // Retrieve only the high bits of each 8-bit value. We expect to receive a
     // 16-bit mask. This tells us *which* of the 16 bytes contained the mask.
-    int res_mask    = _mm_movemask_epi8(eq_mask);
-    return BitMask::make(static_cast<u32>(res_mask));
+    u32     res_mask   = static_cast<u32>(_mm_movemask_epi8(eq_mask));
+    return BitMask::make(res_mask);
 }
 
 // Returns a bit mask containing the positions of the empty slots.
 BitMask
-GroupSSE2::match_empty() const noexcept
+Group::match_empty() const noexcept
 { return this->match(Ctrl::Empty); }
 
 BitMask
-GroupSSE2::match_full() const noexcept
+Group::match_full() const noexcept
 {
     // 16-bit mask of the 8-bit bytes from above that have the sign
     // bit toggled.
-    u32 res_mask = static_cast<u32>(_mm_movemask_epi8(this->vec));
+    u32 res_mask = static_cast<u32>(_mm_movemask_epi8(this->ctrls));
 
-    // Flip the bits to get the bit indexes where the sign bit
-    // isn't toggled. Note that we only want the lower 16 bits.
+    // Flip the bits to get the bit indexes where the sign bit isn't toggled.
+    // We could use a bitwise NOT, but because we also want to get *only* the
+    // lower 16 bits, it's faster to XOR with a mask.
     return BitMask::make(res_mask ^ 0x0000ffff);
 }
 
 BitMask
-GroupSSE2::match_empty_or_deleted() const noexcept
+Group::match_empty_or_deleted() const noexcept
 {
     __m128i in_mask  = _mm_set1_epi8(Ctrl::Sentinel);
 
@@ -197,13 +221,11 @@ GroupSSE2::match_empty_or_deleted() const noexcept
     //
     // 0xff (true) will be returned for each signed byte in the range
     // [0b10000000, 0b11111110].
-    __m128i cmp_mask = _mm_cmpgt_epi8(in_mask, this->vec);
-    int     res_mask = _mm_movemask_epi8(cmp_mask);
-    return BitMask::make(static_cast<u32>(res_mask));
+    __m128i cmp_mask = _mm_cmpgt_epi8(in_mask, this->ctrls);
+    u32     res_mask = static_cast<u32>(_mm_movemask_epi8(cmp_mask));
+    return BitMask::make(res_mask);
 }
-
-using Group = GroupSSE2;
 
 #else
 #error Don't have SSE2.
-#endif // __SSE2__
+#endif // arch x86-64 + SSE2

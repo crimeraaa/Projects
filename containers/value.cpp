@@ -88,7 +88,9 @@ Value::number(f64 n) noexcept
 }
 
 #define VALUE_ENSURE_KIND(k) \
-    ASSERTF(this->kind == k, "Got Value::Kind(%i)", static_cast<int>(this->kind))
+    LULU_ASSERTF(this->kind == k,     \
+        "Got Value::Kind(%i)",        \
+        static_cast<int>(this->kind))
 
 constexpr bool
 Value::boolean() const noexcept
@@ -107,7 +109,7 @@ Value::number() const noexcept
 constexpr Object *
 Value::object() const noexcept
 {
-    ASSERTF(this->kind >= Kind::String,
+    LULU_ASSERTF(this->kind >= Kind::String,
         "Got non-object Value::Kind(%i)",
         static_cast<int>(this->kind));
 
@@ -126,7 +128,7 @@ Value::operator==(Value other) const noexcept
         case K::String:
         case K::Table:   return this->object()  == other.object();
         }
-        unreachable();
+        LULU_UNREACHABLE();
     }
     return false;
 }

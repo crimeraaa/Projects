@@ -33,16 +33,18 @@ extern int
 main(void)
 {
     Table t{};
-    t.next     = nullptr;
-    t.kind     = Value::Kind::Table;
-    t.flags    = 0;
-    t.log2_cap = 0;
-    t.entries  = nullptr;
+    t.kind = Value::Kind::Table;
 
     int n = 100;
     for (int i = 1; i <= n; i++) {
         auto k = Value::number(f64(i));
-        auto v = Value::number(f64(std::rand()));
+        Value v;
+        // Key already exists, somehow...
+        if (t.get(k, &v)) {
+            printf("Key exists, somehow ([%s] = %s)\n", tostring(k), tostring(v));
+            return 1;
+        }
+        v = Value::number(f64(std::rand()));
         t.insert(k, v);
     }
 
@@ -59,8 +61,8 @@ main(void)
         auto  k = Value::number(f64(i));
         Value v;
         if (!t.get(k, &v)) {
-            printf("failed: [%s] = %s\n", tostring(k), tostring(v));
-            break;
+            printf("Key doesn't exist! ([%s] = %s)\n", tostring(k), tostring(v));
+            return 1;
         }
         printf("[%s] = %s\n", tostring(k), tostring(v));
     }

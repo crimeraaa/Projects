@@ -148,7 +148,7 @@ Table::remove(Value key)
     usize index  = this->find_exact_index(key, Hash::make(key.hash()), exists);
     if (exists) {
         Ctrl &ctrl = this->ctrls()[index];
-        ASSERTF(!ctrl.is_sentinel(), "ctrl[%zu] is immutable", index);
+        LULU_ASSERTF(!ctrl.is_sentinel(), "ctrl[%zu] is immutable", index);
         ctrl.set_meta(Ctrl::Deleted);
         this->used--;
     }
@@ -158,8 +158,8 @@ Table::remove(Value key)
 void
 Table::insert(Value key, Value value)
 {
-    ASSERTLN(key != nil, "Can't hash nil keys");
-    ASSERTLN(value != nil, "Use remove() instead to map keys to nil?");
+    LULU_ASSERTLN(key != nil, "Can't hash nil keys");
+    LULU_ASSERTLN(value != nil, "Use remove() instead to map keys to nil?");
 
     // +1 for the value to be inserted, and +1 for the sentinel.
     if (this->used + 2 > this->max_load()) {
@@ -187,8 +187,8 @@ Table::insert(Value key, Value value)
     // we're inserting into it (or it's a tombstone we're overwriting).
     if (!exists) {
         Ctrl &ctrl = this->ctrls()[index];
-        ASSERTF(!ctrl.is_sentinel(), "ctrl[%zu] is immutable", index);
-        ctrl.set_meta(hash.h2);
+        LULU_ASSERTF(!ctrl.is_sentinel(), "ctrl[%zu] is immutable", index);
+        ctrl.set_hash(hash.h2);
         entry.key = key;
         this->used++;
     }
@@ -273,14 +273,14 @@ Table::find_exact_index(Value key, Hash hash, bool &exists) const noexcept
         // We don't match against deleted entries (tombstones). If we find any
         // tombstones then we would need to keep probing.
         BitMask match_empty = group.match_empty();
-        if (match_empty) {
+        if (!match_empty.is_empty()) {
             exists = false;
             return 0;
         }
 
         group_number = (group_number + 1) & group_mask;
     }
-    unreachable();
+    LULU_UNREACHABLE();
 }
 
 usize
@@ -306,9 +306,9 @@ Table::find_mut_index(Value key, Hash hash, bool &exists)
         // We didn't find the key, so try to find the first free slot in this
         // group. Note that we can overwrite deleted entries (tombstones).
         BitMask match_free = group.match_empty_or_deleted();
-        if (match_free) {
+        if (!match_free.is_empty()) {
             exists = false;
-            usize bit_index = *match_free.begin();
+            usize bit_index = *match_free;
             return ctrl_index + bit_index;
         }
 
@@ -317,7 +317,7 @@ Table::find_mut_index(Value key, Hash hash, bool &exists)
         // and 0.94 load factor, this is highly unlikely.
         group_number = (group_number + 1) & group_mask;
     }
-    unreachable();
+    LULU_UNREACHABLE();
 }
 
 struct Table::Iter {
@@ -370,7 +370,7 @@ Table::end() const noexcept
 
     usize idx = this->entry_cap() - 1;
     Iter  it  = Iter::make(*this, idx);
-    ASSERTF(it.ctrl->is_sentinel(), "Non-sentinel ctrl[%zu]=%i", idx, (int)it.ctrl->byte);
+    LULU_ASSERTF(it.ctrl->is_sentinel(), "Non-sentinel ctrl[%zu]=%i", idx, (int)it.ctrl->ctrl);
     return it;
 }
 
@@ -385,13 +385,13 @@ Value::hash() const noexcept
 {
     using K = Value::Kind;
     switch (this->kind) {
-    case K::Nil:     unreachable();
+    case K::Nil:     LULU_UNREACHABLE();
     case K::Boolean: return fnv1_hash(this->boolean());
     case K::Number:  return fnv1_hash(this->number());
     case K::String:  return this->ostring()->hash;
     case K::Table:   return fnv1_hash(this->object());
     }
-    unreachable();
+    LULU_UNREACHABLE();
 }
 
 constexpr OString *
