@@ -56,19 +56,24 @@ static inline u32
 find_least_sig1(u32 n)
 {
     LULU_ASSUME(n != 0);
+
+    // The number of trailing zeroes is also the 0-based bit index of the
+    // least significant 1-bit.
     return __builtin_ctz(n);
 }
 
 #elif defined(_MSC_VER)
 
-#include <intrin.h> // _BitScanReverse
+#include <intrin.h> // _BitScanForward
 
 static inline u32
 find_least_sig1(u32 n)
 {
     LULU_ASSUME(n != 0);
     unsigned long i;
-    _BitScanReverse(&i, static_cast<unsigned long>(n));
+
+    // Scans from LSB to MSB for the first occurrence of a 1-bit.
+    _BitScanForward(&i, static_cast<unsigned long>(n));
     return static_cast<u32>(i);
 }
 
@@ -132,7 +137,18 @@ public:
     operator++()
     {
         LULU_ASSERTLN(this->bits != 0, "No more 1-bits to unset");
-        this->bits &= ~(u32(1) << find_least_sig1(this->bits));
+
+        // Subtracting by 1 and getting the bitwise AND will clear the least
+        // significant 1-bit while preserving all the remaining 1-bits.
+        //
+        // Visualization:
+        // Input     11101101  |    11011100  |    11011000 |    11010000 |
+        // Minus  -         1  | -         1  | -         1 | -         1 |
+        // ====================+==============+=============+=============+
+        // And    &  11101100  | &  11011011  | &  11010110 | &  11001110 |
+        // ====================+==============+=============+=============+
+        // Result    11101100  |    11011000  |    11010000 |    11000000 |
+        this->bits &= (this->bits - 1);
     }
 }; // struct BitMask
 
@@ -208,7 +224,7 @@ Group::match_full() const noexcept
     // Flip the bits to get the bit indexes where the sign bit isn't toggled.
     // We could use a bitwise NOT, but because we also want to get *only* the
     // lower 16 bits, it's faster to XOR with a mask.
-    return BitMask::make(res_mask ^ 0x0000ffff);
+    return BitMask::make(res_mask ^ 0xffff);
 }
 
 BitMask

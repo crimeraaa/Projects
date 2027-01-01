@@ -2,8 +2,8 @@
 #include <cstdio>  // std::{sprintf, printf}
 #include <cstdlib> // std::rand()
 
-#include "value.cpp"     // {Value, Value::Kind}
-#include "lua_table.cpp" // Table
+#include "value.cpp" // {Value, Value::Kind}
+#include "table.cpp" // Table
 
 static char const *
 tostring(Value v)
