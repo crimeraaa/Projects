@@ -1,0 +1,458 @@
+#include <cstddef>  // std::{size_t}
+#include <cstdint>  // std::{uint8_t}
+#include <limits.h> // CHAR_BIT
+
+#if defined(__clang__)
+#   define UNREACHABLE()    __builtin_unreachable()
+#   define ASSUME(expr)     __builtin_assume(expr)
+#elif defined(__GNUC__)
+#   define UNREACHABLE()    __builtin_unreachable()
+#   define ASSUME(expr)     do if (!(expr)) __builtin_unreachable(); while (0)
+#elif defined(_MSC_VER)
+#   define UNREACHABLE()    __assume(0)
+#   define ASSUME(expr)     __assume(expr)
+#else
+#   define UNREACHABLE()    ((void)0)
+#   define ASSUME(expr)     ((void)0)
+#endif
+
+// Unsigned integers
+using u64   = std::uint64_t;
+
+// Convenience typedefs
+using uint  = unsigned int;
+using ulong = unsigned long;
+using usize = std::size_t;
+
+struct alignas(sizeof(u64) * 2) u128 {
+    using Word = u64;
+
+    static constexpr Word
+    WORD_BITS = sizeof(Word) * CHAR_BIT,
+    WORD_MAX  = ~Word(0);
+
+    Word lo;
+    Word hi;
+
+public: // Factory functions
+
+    /// Description:
+    ///     Creates a new `u128` from 2 `Word`s. Regardless of the desired
+    ///     arrangement of the members (to optimize for little-endian vs.
+    ///     big-endian), we have 2 `Word`s then we will always conceptually
+    ///     construct the resulting u128 using the lower half first.
+    explicit constexpr
+    u128(Word lo, Word hi)
+        : lo{lo}
+        , hi{hi}
+    {}
+
+    explicit constexpr
+    u128(Word n)
+        : u128(n, Word(0))
+    {}
+
+public: // Operators with no arguments or Word argument
+    using Self = u128;
+
+    explicit
+    operator Word()      const noexcept;
+
+    explicit
+    operator bool()      const noexcept;
+
+    Self 
+    operator~ ()         const noexcept;
+
+    Self
+    operator& (Word rhs) const noexcept;
+
+    Self
+    operator| (Word rhs) const noexcept;
+
+    Self
+    operator^ (Word rhs) const noexcept;
+
+    Self
+    operator<<(Word rhs) const noexcept;
+
+    Self
+    operator>>(Word rhs) const noexcept;
+
+    bool
+    operator==(Word rhs) const noexcept;
+
+    bool
+    operator!=(Word rhs) const noexcept;
+
+    bool
+    operator< (Word rhs) const noexcept;
+
+    bool
+    operator>=(Word rhs) const noexcept;
+
+    bool
+    operator<=(Word rhs) const noexcept;
+
+    bool
+    operator> (Word rhs) const noexcept;
+
+    Self
+    operator+ (Word rhs) const noexcept;
+
+    Self
+    operator- (Word rhs) const noexcept;
+
+    Self &
+    operator++()               noexcept;
+
+    Self &
+    operator--()               noexcept;
+
+    Self
+    operator++(int)            noexcept;
+
+    Self
+    operator--(int)            noexcept;
+
+
+public: // Operators with Self arguments
+    /// Depending on calling convention, it may be more optimal
+    /// to pass ourselves by value or by const reference.
+    using RhsSelf = Self;
+
+    Self
+    operator& (RhsSelf rhs) const noexcept;
+
+    Self
+    operator| (RhsSelf rhs) const noexcept;
+
+    Self
+    operator^ (RhsSelf rhs) const noexcept;
+
+    bool
+    operator==(RhsSelf rhs) const noexcept;
+
+    bool
+    operator!=(RhsSelf rhs) const noexcept;
+
+    bool
+    operator< (RhsSelf rhs) const noexcept;
+
+    bool
+    operator>=(RhsSelf rhs) const noexcept;
+
+    bool
+    operator<=(RhsSelf rhs) const noexcept;
+
+    bool
+    operator> (RhsSelf rhs) const noexcept;
+
+    Self
+    operator+ (RhsSelf rhs) const noexcept;
+
+    Self
+    operator- (RhsSelf rhs) const noexcept;
+
+public: // Misc. named operations
+    uint
+    find_least_sig1()    const noexcept;
+};
+
+// u128: Operators with no arguments, or a Word argument
+
+u128::operator Word()      const noexcept
+{ return this->lo; }
+
+u128::operator bool()      const noexcept
+{ return *this != 0; }
+
+u128
+u128::operator~ ()         const noexcept
+{ return Self(~this->lo, ~this->hi); }
+
+u128
+u128::operator& (Word rhs) const noexcept
+{ return Self(this->lo & rhs); }
+
+u128
+u128::operator| (Word rhs) const noexcept
+{ return Self(this->lo | rhs); }
+
+u128
+u128::operator^ (Word rhs) const noexcept
+{ return Self(this->lo ^ rhs, /*hi=*/WORD_MAX); }
+
+u128
+u128::operator<<(Word rhs) const noexcept
+{
+    // Check if bits from the lower half will be shifted
+    // left into the upper half.
+    return Self(this->lo << rhs, this->hi << rhs);
+}
+
+u128
+u128::operator>>(Word rhs) const noexcept
+{
+    // Check if bits from the upper half will be shifted
+    // right into the lower half.
+    return Self(this->lo >> rhs, this->hi >> rhs);
+}
+
+bool
+u128::operator==(Word rhs) const noexcept
+{
+    /// Branchless comparison.
+    ///
+    /// Since we are comparing with a u64, we treat `rhs` as the lower 64 bits
+    /// of a `u128` argument and that the upper 64 bits of said argument is all
+    /// 0-bits. Thus it is as simple as comparing against zero.
+    ///
+    /// If any of the the upper 64 bits of `this` are 1-bits, then that means
+    /// the most significant digit (`Word`) of `this` is non-zero. In turn that
+    /// means `this` is definitely greater than the argument.
+    ///
+    /// For the lower bits, We can quickly check for equality of 2 `Word`s via
+    /// bitwise XOR using the property that XOR of a value with itself always
+    /// results in 0. It is known that no other XOR will result a 0.
+    ///
+    /// The resulting mask is all 0-bits if all 128 bits indeed matched.
+    Word mask = (this->hi) | (this->lo ^ rhs);
+    return mask == 0;
+}
+
+bool
+u128::operator!=(Word rhs) const noexcept
+{ return !(*this == rhs); }
+
+bool
+u128::operator< (Word rhs) const noexcept
+{
+    /// Branchless comparison.
+    ///
+    /// This follows a simliar idea as the `==` operator (See above).
+    /// We do have to resort to the native `<` operator because
+    /// there is no other way to do such an ordered comparison.
+    return (this->hi == 0) & (this->lo < rhs);
+}
+
+bool
+u128::operator>=(Word rhs) const noexcept
+{ return !(*this < rhs); }
+
+bool
+u128::operator<=(Word rhs) const noexcept
+{
+    /// Branchless comparison. See the comments for the above
+    /// `<` operator.
+    return (this->hi == 0) & (this->lo <= rhs);
+}
+
+bool
+u128::operator> (Word rhs) const noexcept
+{ return !(*this <= rhs); }
+
+u128
+u128::operator+ (Word rhs) const noexcept
+{
+    /// We track the carry because u64-to-u64 addition could
+    /// overflow. In that case we want to add the overflow bits
+    /// to the upper 64-bits of the destination.
+    Word carry, sum_lo, sum_hi;
+
+    //   lhs + rhs > max
+    // = lhs       > max - rhs
+    carry  = this->lo > WORD_MAX - rhs;
+    sum_lo = this->lo + rhs;
+
+    /// This final addition can overflow. That's fine, because
+    /// C and C++ have well-defined unsigned integer overflow.
+    /// We'll allow the upper 64 bits to wrap to zero.
+    sum_hi = this->hi + carry;
+    return Self(sum_lo, sum_hi);
+}
+
+u128
+u128::operator- (Word rhs) const noexcept
+{
+    // Carry acts more like a borrow flag here, but is named
+    // that way for consistency.
+    Word carry, diff_lo, diff_hi;
+
+    //   lhs - rhs < 0
+    // = lhs       < rhs
+    carry   = this->lo < rhs;
+    diff_lo = this->lo - rhs;
+    diff_hi = this->hi - carry;
+    return Self(diff_lo, diff_hi);
+}
+
+u128 &
+u128::operator++()               noexcept
+{ return *this = *this + 1; }
+
+u128 &
+u128::operator--()               noexcept
+{ return *this = *this - 1; }
+
+u128
+u128::operator++(int)            noexcept
+{
+    Self tmp = *this;
+    ++*this;
+    return tmp;
+}
+
+u128
+u128::operator--(int)            noexcept
+{
+    Self tmp = *this;
+    --*this;
+    return tmp;
+}
+
+/// u128: Operators with Self arguments
+
+u128
+u128::operator& (RhsSelf rhs) const noexcept
+{ return Self(this->lo & rhs.lo, this->hi & rhs.hi); }
+
+u128
+u128::operator| (RhsSelf rhs) const noexcept
+{ return Self(this->lo | rhs.lo, this->hi | rhs.hi); }
+
+u128
+u128::operator^ (RhsSelf rhs) const noexcept
+{ return Self(this->lo ^ rhs.lo, this->hi ^ rhs.hi); }
+
+bool
+u128::operator==(RhsSelf rhs) const noexcept
+{
+    /// Branchless comparison utilizing bitwise XOR.
+    ///
+    /// This works because XOR of a value with itself always results in 0.
+    /// Thus, we can quickly check for equality of `this` and `rhs` if both of
+    /// their respective haves XOR to 0. If at least one pair differs, then
+    /// there will be at least a single 1-bit.
+    Word mask = (this->lo ^ rhs.lo) | (this->hi ^ rhs.hi);
+    return mask == 0;
+}
+
+bool
+u128::operator!=(RhsSelf rhs) const noexcept
+{ return !(*this == rhs); }
+
+bool
+u128::operator< (RhsSelf rhs) const noexcept
+{return (this->hi < rhs.hi) & (this->lo < rhs.lo); }
+
+bool
+u128::operator>=(RhsSelf rhs) const noexcept
+{ return !(*this < rhs); }
+
+bool
+u128::operator<=(RhsSelf rhs) const noexcept
+{ return (this->hi <= rhs.hi) & (this->lo <= rhs.lo); }
+bool
+u128::operator>(RhsSelf rhs) const noexcept
+{ return !(*this <= rhs); }
+
+u128
+u128::operator+ (RhsSelf rhs) const noexcept
+{
+    Word carry, sum_lo, sum_hi;
+
+    //   lhs + rhs > max
+    // = lhs       > max - rhs
+    carry  = this->lo > WORD_MAX - rhs.lo;
+    sum_lo = this->lo + rhs.lo;
+
+    /// This addition with carry could overflow. That's fine because C and C++
+    /// have well-defined unsigned integer overflow semantics.
+    sum_hi = this->hi + rhs.hi + carry;
+    return Self(sum_lo, sum_hi);
+}
+
+u128
+u128::operator- (RhsSelf rhs) const noexcept
+{
+    /// Carry acts more like a borrow flag, but named this way
+    /// for consistency with addition.
+    Word carry, diff_lo, diff_hi;
+
+    // carry = this->lo - rhs.lo < 0
+    //       = this->lo          < rhs.lo
+    carry   = Word(this->lo < rhs.lo);
+    diff_lo = this->lo - rhs.lo;
+
+    /// This subtraction with carry could overflow, which is fine because C and
+    /// C++ have well-defined unsigned integer overflow semantics.
+    diff_hi = this->hi - rhs.hi - carry;
+    return Self(diff_lo, diff_hi);
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+
+uint
+u128::find_least_sig1()     const noexcept
+{
+    Word limb;
+    uint offset;
+    if (this->hi == 0) {
+        limb   = this->lo;
+        offset = 0;
+    } else {
+        limb   = this->hi;
+        offset = WORD_BITS;
+    }
+    ASSUME(limb != 0);
+    return __builtin_ctzll(limb) + offset;
+}
+
+#elif defined(_MSC_VER)
+
+#include <intrin.h> // _BitScanForward64
+
+uint
+u128::find_least_sig1()      const noexcept
+{
+    Word  limb;
+    ulong bit_index;
+    uint  offset;
+    if (this->hi == 0) {
+        limb   = this->lo;
+        offset = 0;
+    } else {
+        limb   = this->hi;
+        offset = WORD_BITS;
+    }
+    ASSUME(limb != 0);
+    _BitScanForward64(&bit_index, limb);
+    return uint(bit_index) + offset;
+}
+
+#else
+
+uint
+u128::find_least_sig1()       const noexcept
+{
+    uint i = 0;
+    Word n;
+    if (this->hi == 0) {
+        n = this->lo;
+    } else {
+        i = WORD_BITS;
+        n = this->hi;
+    }
+
+    ASSUME(n != 0);
+    // Minor optimization: skip the first zero-check.
+    do {
+        n >>= 1;
+        i += 1;
+    } while ((n & 1) == 0);
+    return i;
+}
+
+#endif
+
